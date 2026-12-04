@@ -1,18 +1,20 @@
-import os
-
 from launch import LaunchDescription
-from launch.actions import SetEnvironmentVariable, DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.substitutions import LaunchConfiguration
 
-
 def generate_launch_description():
-    home = os.path.expanduser('~')
-    lib = os.path.join(home, 'ros2_ws/external/optical-flow-filter/build/lib')
-    cuda = '/usr/local/cuda-12.6/lib64'
-    old = os.environ.get('LD_LIBRARY_PATH', '')
 
     return LaunchDescription([
+
+        DeclareLaunchArgument(
+            "enable_visualization", default_value="false"),
+        DeclareLaunchArgument(
+            "visualization_fps", default_value="30.0"),
+        DeclareLaunchArgument(
+            "visualization_scale", default_value="0.5"),
+
         DeclareLaunchArgument(
             'processing_mode',
             default_value='cpu',
@@ -22,11 +24,6 @@ def generate_launch_description():
             'distance_processing_mode',
             default_value='cpu',
             description='Distance transform mode: cpu or gpu'
-        ),
-
-        SetEnvironmentVariable(
-            'LD_LIBRARY_PATH',
-            ':'.join(x for x in (lib, cuda, old) if x)
         ),
 
         # Module 2: Denoising & Filling (CPU/GPU selectable)
@@ -61,6 +58,18 @@ def generate_launch_description():
             executable='optical_flow_gpu_node',
             name='optical_flow_gpu_node',
             output='screen',
+            parameters=[{
+
+                "enable_visualization": ParameterValue(
+                    LaunchConfiguration("enable_visualization"),
+                    value_type=bool),
+                "visualization_fps": ParameterValue(
+                    LaunchConfiguration("visualization_fps"),
+                    value_type=float),
+                "visualization_scale": ParameterValue(
+                    LaunchConfiguration("visualization_scale"),
+                    value_type=float),
+            }],
             remappings=[
                 ('/distance_surface', '/distance_surface_original'),
             ],

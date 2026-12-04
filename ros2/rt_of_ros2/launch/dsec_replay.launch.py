@@ -4,10 +4,16 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-
 def generate_launch_description():
 
     return LaunchDescription([
+
+        DeclareLaunchArgument(
+            "enable_visualization", default_value="false"),
+        DeclareLaunchArgument(
+            "visualization_fps", default_value="30.0"),
+        DeclareLaunchArgument(
+            "visualization_scale", default_value="0.5"),
 
         DeclareLaunchArgument("input_file"),
 
@@ -78,6 +84,17 @@ def generate_launch_description():
             executable="optical_flow_gpu_node",
             output="screen",
             parameters=[{
+
+                "enable_visualization": ParameterValue(
+                    LaunchConfiguration("enable_visualization"),
+                    value_type=bool),
+                "visualization_fps": ParameterValue(
+                    LaunchConfiguration("visualization_fps"),
+                    value_type=float),
+                "visualization_scale": ParameterValue(
+                    LaunchConfiguration("visualization_scale"),
+                    value_type=float),
+
                 "pyramidal_flow_levels": 3,
                 "max_flow": 15.0,
                 "gammas": [50.0, 250.0, 500.0],
