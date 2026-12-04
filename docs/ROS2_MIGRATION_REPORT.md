@@ -1,572 +1,433 @@
-# ROS1 to ROS2 Jazzy Migration Report
+# ROS2 Migration and Performance Evaluation
 
-## 1. Project Overview
+## 1. Overview
 
-This project migrates the real-time optical flow pipeline for event cameras from ROS1 to ROS2 Jazzy.
+This work migrates the original real-time event-based optical flow
+pipeline to ROS2 Jazzy while preserving its four-stage processing
+architecture and GPU-based optical flow algorithm.
 
-The migration is based on the original implementation of *Real-Time Optical Flow for Vehicular Perception with Low- and High-Resolution Event Cameras* by Vincent Brebion, Julien Moreau, and Franck Davoine.
+The original method was developed by Vincent Brebion,
+Julien Moreau and Franck Davoine in:
 
-The original ROS1 implementation remains available on the `master` branch, while the ROS2 implementation is maintained separately under the `ros2/` directory of the `ros2` branch.
+*Real-Time Optical Flow for Vehicular Perception With Low-
+and High-Resolution Event Cameras*, IEEE Transactions on
+Intelligent Transportation Systems, 2022.
 
-The main objective is to preserve the original four-stage processing architecture while adapting the software to the ROS2 communication system, build environment, and GPU dependencies.
+The migrated implementation extends the supported input sources
+and introduces communication, memory management and visualization
+optimizations.
 
-The migration was developed and validated on Xubuntu 24.04 with an NVIDIA Quadro RTX 5000 GPU and CUDA Toolkit 12.6.
-
-## 2. Architecture Migration
-
-The optical flow pipeline consists of four processing stages.
-
-### 2.1 Events Accumulation
-
-**ROS2 node:** `events_accumulation_node`
-
-This module receives asynchronous events from the event camera and accumulates them within a configurable time window.
-
-The accumulated events are converted into an image representation for subsequent processing.
-
-In the validated configuration, the accumulation window was set to 15 ms.
-
-### 2.2 Denoising and Filling
-
-**ROS2 node:** `denoising_filling_node`
-
-This module processes the accumulated event image to reduce noise and fill relevant regions.
-
-The migrated implementation supports GPU processing.
-
-During validation, the node was initialized with the following parameters:
-
-- Processing mode: GPU
-- `nd = 2`
-- `nf = 3`
-
-### 2.3 Distance Transform
-
-**ROS2 node:** `distance_surface_original_node`
-
-This module computes a distance-based representation from the processed event image.
-
-The validated configuration used GPU processing with the exponential formulation.
-
-The output is published as a ROS2 image message for the optical flow module.
-
-### 2.4 Optical Flow Computation
-
-**ROS2 node:** `optical_flow_gpu_node`
-
-The final module computes optical flow from the distance surface using GPU acceleration.
-
-The migrated implementation uses the external `optical-flow-filter` GPU library.
-
-The validated configuration used three processing levels and produced optical flow frames at a resolution of 1280 × 720.
-
-### 2.5 ROS2 Communication Architecture
-
-The four modules communicate through ROS2 topics.
-
-The validated processing chain is:
-
-```text
-Event camera / ROS2 event dataset
-               |
-               v
-    events_accumulation_node
-               |
-               v
-          /edge_image
-               |
-               v
-     denoising_filling_node
-               |
-               v
-  /denoised_filled_edge_image
-               |
-               v
- distance_surface_original_node
-               |
-               v
-    /distance_surface_original
-               |
-               v
-       optical_flow_gpu_node
-               |
-               v
-          /optical_flow
-```
-
-The image-processing stages exchange `sensor_msgs/msg/Image` messages.
-
-The event input uses the custom ROS2 message type `rt_of_event_msgs/msg/EventArray`.
-
-For live DAVIS240C operation, a separate `davis_event_adapter` package provides event-message adaptation before the events enter the processing pipeline.
-
-### 2.6 Optimized DSEC Replay Architecture
-
-The initial DSEC implementation reads HDF5 event data and publishes ROS2 EventArray messages before event accumulation. However, this architecture introduces substantial communication and serialization overhead when processing high-density event sequences.
-
-To reduce this overhead, HDF5 reading and event accumulation were integrated into a single node, `events_h5_edges_node`.
-
-```text
-DSEC events.h5
-      |
-      v
-events_h5_edges_node
-  - Chunked HDF5 reading
-  - Optional event rectification
-  - Direct event accumulation
-      |
-      v
-/edge_image
-      |
-      v
-Denoising and Filling
-      |
-      v
-Distance Transform
-      |
-      v
-GPU Optical Flow
-```
-
-The optimized implementation reads up to eight million events per chunk. Only event coordinates and timestamps are loaded during processing, since polarity is not required for binary edge image generation.
-
-The downstream processing stages remain unchanged.
-
-Two reusable components were introduced:
-
-- `event_accumulator.hpp`: event accumulation and binary edge image generation.
-- `rectification_h5.hpp`: HDF5 rectification map loading and coordinate mapping preparation.
-
-Both components are independent of ROS communication interfaces, providing an initial foundation for future standalone development.
-
-## 3. Technical Challenges and Solutions
-
-### 3.1 ROS1 and ROS2 Communication Differences
-
-**Challenge**
-
-The original project was developed for ROS1. Its communication mechanisms and build configuration could not be transferred directly to ROS2 Jazzy.
-
-**Solution**
-
-The processing stages were implemented as ROS2 nodes using ROS2 publishers, subscribers, and parameters.
-
-The complete processing pipeline can now be started through a ROS2 launch file:
-
-```bash
-ros2 launch rt_of_ros2 full_pipeline.launch.py
-```
-
-**Validation**
-
-All four processing nodes started successfully in a separate ROS2 workspace.
-
-### 3.2 Custom Event Message Migration
-
-**Challenge**
-
-The original dataset uses event-camera messages that require compatible message definitions in ROS2.
-
-**Solution**
-
-A dedicated ROS2 package, `rt_of_event_msgs`, was created to provide the required `Event` and `EventArray` message definitions.
-
-A separate package, `davis_event_adapter`, was also included for event-camera message adaptation.
-
-**Validation**
-
-The ROS2 pipeline successfully processed the converted checkerboard event dataset.
-
-The DAVIS event adapter was also used during the live camera demonstration.
-
-### 3.3 CUDA Compiler Detection
-
-**Challenge**
-
-During the independent release build, CMake initially failed to detect the CUDA compiler.
-
-The reported error was:
-
-```text
-No CMAKE_CUDA_COMPILER could be found
-```
-
-**Solution**
-
-CUDA Toolkit 12.6 was configured explicitly:
-
-```bash
-export CUDA_HOME=/usr/local/cuda-12.6
-export PATH="$CUDA_HOME/bin:$PATH"
-export LD_LIBRARY_PATH="$CUDA_HOME/lib64:${LD_LIBRARY_PATH:-}"
-export CUDACXX="$CUDA_HOME/bin/nvcc"
-```
-
-The build command also explicitly specified the CUDA compiler and toolkit location.
-
-**Validation**
-
-The independent build completed successfully, and `nvcc --version` confirmed CUDA 12.6.
-
-### 3.4 External GPU Library Integration
-
-**Challenge**
-
-The optical flow module depends on the external `optical-flow-filter` GPU library.
-
-During development, the build initially encountered a missing CUDA header:
-
-```text
-fatal error: cuda.h: No such file or directory
-```
-
-The GPU library also needed to be located and linked correctly.
-
-**Solution**
-
-The CUDA include paths and external GPU library location were configured in the build environment.
-
-The ROS2 CMake configuration supports an explicit `FLOWFILTER_ROOT` parameter.
-
-For example:
-
-```bash
--DFLOWFILTER_ROOT=/absolute/path/to/optical-flow-filter
-```
-
-**Validation**
-
-The optical flow executable successfully linked to `libflowfilter_gpu.so` and the CUDA runtime.
-
-The GPU optical flow node subsequently initialized and published flow frames.
-
-### 3.5 ROS2 Dataset Compatibility
-
-**Challenge**
-
-The original checkerboard dataset was stored in ROS1 bag format and could not be used directly as an ordinary ROS2 bag.
-
-**Solution**
-
-A ROS2-compatible version of the checkerboard dataset was prepared.
-
-The converted dataset was used to test the processing pipeline.
-
-**Validation**
-
-The complete ROS2 pipeline processed the event data and generated 1280 × 720 optical flow frames.
-
-### 3.6 Independent Build Verification
-
-**Challenge**
-
-A successful build in the original development workspace does not necessarily demonstrate that the source files copied into a release repository are complete.
-
-**Solution**
-
-A separate workspace, `rt_of_release_test_ws`, was created.
-
-The three ROS2 packages were linked from the GitHub release directory and rebuilt with the required CUDA and GPU library configuration.
-
-**Validation**
-
-All three packages built successfully:
-
-- `rt_of_event_msgs`
-- `davis_event_adapter`
-- `rt_of_ros2`
-
-The complete pipeline was then launched from this independent workspace and tested with real event data.
-
-This verification reduces the risk of accidentally relying on source files that exist only in the original development workspace.
-
-### 3.7 Optional HDF5 Integration
-
-Native DSEC replay requires the HDF5 C++ library and the Blosc compression filter.
-
-To avoid introducing a mandatory dependency for users who only require live camera input or ROS2 bag replay, HDF5 support is controlled by the `ENABLE_HDF5` CMake option.
-
-An independent build was performed with:
-
-```bash
--DENABLE_HDF5=OFF
-```
-
-All three ROS2 packages compiled successfully in 18.6 seconds.
-
-The seven non-HDF5 executables remained available, while `events_h5_node` and `events_h5_edges_node` were excluded.
-
-This experiment validates the optional build configuration. The test was conducted on a system with HDF5 installed, rather than on an HDF5-free system.
-
-## 4. Experimental Validation
-
-### 4.1 Test Environment
+### Development environment
 
 | Component | Configuration |
 |---|---|
 | Operating system | Xubuntu 24.04 |
 | ROS distribution | ROS2 Jazzy |
-| GPU | NVIDIA Quadro RTX 5000 |
+| CPU | Intel Core i9-9880H |
+| GPU | NVIDIA Quadro RTX 5000, 16 GB |
 | CUDA Toolkit | 12.6 |
-| Dataset | Converted checkerboard ROS2 bag |
-| Image resolution | 1280 × 720 |
-| Dataset playback rate | 1.0× |
+| Build configuration | Release |
 
-The checkerboard dataset was used for quantitative measurements. A separate live demonstration was conducted using a DAVIS240C event camera.
+## 2. System Architecture
 
-### 4.2 Pipeline Startup
+### 2.1 Processing pipeline
 
-The following four nodes were confirmed to be running:
+The original four processing stages are preserved:
 
 ```text
-/events_accumulation_node
-/denoising_filling_node
-/distance_surface_original_node
-/optical_flow_gpu_node
+Event input
+    |
+    v
+Events Accumulation
+    |
+    | /edge_image
+    v
+Denoising & Filling
+    |
+    | /denoised_filled_edge_image
+    v
+Distance Transform
+    |
+    | /distance_surface_original
+    v
+GPU Optical Flow
+    |
+    +--> /optical_flow
+    |
+    +--> Optional C++ visualization
 ```
 
-The expected intermediate and output topics were also present.
+The processing stages communicate through ROS2 image messages.
 
-### 4.3 Optical Flow Output
+| Stage | ROS2 implementation |
+|---|---|
+| Events accumulation | Input-specific accumulation node |
+| Denoising and filling | denoising_filling_node |
+| Distance transform | distance_surface_original_node |
+| Optical flow | optical_flow_gpu_node |
 
-The GPU optical flow node successfully published frames at a resolution of 1280 × 720.
+The optical flow module uses the external `optical-flow-filter`
+GPU library. The distance transform supports the exponential
+distance surface formulation used by the original method.
 
-The observed execution logs included frames 984–988, confirming that the pipeline continued processing beyond initialization.
+### 2.2 Input interfaces
 
-### 4.4 Optical Flow Publication Frequency
+| Input source | Processing interface |
+|---|---|
+| Checkerboard ROS2 bag | Custom EventArray messages |
+| DAVIS240C | DAVIS event adapter |
+| DSEC HDF5 | Direct HDF5 reading and accumulation |
+| Prophesee EVK4 HD | EVT3 event-packet decoding and accumulation |
 
-The publication frequency was measured using:
+The input-specific modules generate a common binary edge image,
+allowing the downstream processing stages to be reused.
 
-```bash
-ros2 topic hz /optical_flow
+### 2.3 ROS2 packages
+
+- `rt_of_event_msgs`: custom Event and EventArray definitions.
+- `davis_event_adapter`: DAVIS message adaptation.
+- `rt_of_ros2`: processing nodes, CUDA modules and launch files.
+
+## 3. Implementation and Optimization
+
+### 3.1 ROS2 migration
+
+The migration replaces ROS1 communication and build interfaces
+with ROS2 publishers, subscribers, parameters, launch files and
+ament-based build configuration.
+
+CUDA and the external optical flow library are configured
+through CMake.
+
+The three ROS2 packages were successfully rebuilt and tested
+in an independent workspace.
+
+### 3.2 Optimized DSEC replay
+
+The initial HDF5 replay architecture transmitted raw events
+through ROS2 EventArray messages.
+
+For high-density sequences, HDF5 reading and event accumulation
+were integrated into `events_h5_edges_node` to reduce
+serialization and communication overhead.
+
+```text
+HDF5 event file
+    |
+    v
+Chunked event reading
+    |
+    v
+Optional coordinate rectification
+    |
+    v
+Direct binary edge accumulation
+    |
+    v
+ROS2 image-processing pipeline
 ```
 
-Selected measurements were:
+The implementation reads up to eight million events per chunk.
+Only coordinates and timestamps are required for binary edge
+generation.
 
-| Measurement window | Average publication rate |
-|---|---:|
-| 232 messages | 57.026 FPS |
-| 458 messages | 56.233 FPS |
-| 692 messages | 56.737 FPS |
-| 876 messages | 57.563 FPS |
+Reusable components include:
 
-The final observed cumulative-window measurement was approximately **57.56 FPS**.
+- `event_accumulator.hpp`
+- `rectification_h5.hpp`
 
-This value represents the measured ROS2 topic publication frequency, not the theoretical maximum GPU computation rate.
+HDF5 support can be disabled through `ENABLE_HDF5`.
+A build with HDF5 replay disabled was successfully verified
+on the development system.
 
-### 4.5 GPU Optical Flow Computation Time
+### 3.3 EVK4 HD integration
 
-Selected GPU computation measurements were:
+The Prophesee EVK4 HD camera is supported through the Metavision
+ROS2 driver and the `event_camera_codecs` library.
 
-| Frame | Computation time |
-|---|---:|
-| 984 | 8.035518 ms |
-| 985 | 7.986675 ms |
-| 986 | 7.974930 ms |
-| 987 | 7.881018 ms |
-| 988 | 8.017087 ms |
+The `evk4_edges_node` decodes EVT3 packets, converts event
+timestamps to nanoseconds and accumulates events into binary
+edge images.
 
-The mean computation time across these five samples was approximately **7.98 ms**.
+The downstream processing resolution is 1280 x 720.
 
-These measurements represent a small consecutive sample and should not be interpreted as the average performance of the entire dataset.
+The final live configuration uses:
 
-### 4.6 Live DAVIS240C Validation
+| Parameter | Value |
+|---|---|
+| Accumulation window | 13 ms |
+| Denoising threshold | 2 |
+| Filling threshold | 3 |
+| Distance surface | Exponential |
+| Denoising and distance processing | GPU |
+| Optical flow pyramid levels | 3 |
+| Maximum flow parameter | 15 |
+| Gamma | 500, 500, 500 |
+| Smoothing iterations | 20, 20, 20 |
 
-The ROS2 pipeline was also tested with a DAVIS240C event camera using the `libcaer_driver` and `davis_event_adapter` packages.
+### 3.4 Communication and memory optimization
 
-During the demonstration, a hand was moved vertically in front of the camera to produce events corresponding to different motion directions.
+The initial ROS2 live implementation exhibited visible latency
+and reduced throughput.
 
-A Python visualization script, `visualize_optical_flow.py`, was used to convert the computed optical flow into a color-coded image.
+The following changes were introduced:
 
-The visualization uses HSV color space:
+- Reduced image-topic queue depths to limit frame backlog.
+- Evaluated queue depths to balance latency and throughput.
+- Enabled multithreading in the Metavision driver.
+- Reused optical flow and masking buffers.
+- Removed redundant GPU synchronization.
+- Used shared image access where applicable.
+- Avoided constructing full-resolution raw optical flow
+  messages when no subscriber is connected.
 
-- **Hue** represents optical flow direction.
-- **Saturation** is fixed at its maximum value.
-- **Brightness** represents optical flow magnitude.
+The final EVK4 configuration uses reliable image communication
+with shallow queues. The optical flow subscriber uses a queue
+depth of four.
 
-The visualization subscribes to `/optical_flow` and publishes the resulting color image on `/optical_flow_visualization`.
+### 3.5 Integrated C++ visualization
 
-Two screenshots were recorded during the demonstration:
+The original Python visualization subscribes to full-resolution
+floating-point optical flow messages and converts them into
+color-coded images.
 
-| Upward hand movement | Downward hand movement |
-|:---:|:---:|
-| ![Upward hand movement](../ros2/images/davis_flow_1.png) | ![Downward hand movement](../ros2/images/davis_flow_2.png) |
-| Predominantly purple optical flow | Predominantly yellow optical flow |
+At 1280 x 720, a two-channel float32 optical flow image contains
+approximately 7.37 MB of pixel data.
 
-The observed color differences illustrate how the visualization distinguishes different motion directions.
+To reduce communication and processing overhead, visualization
+was integrated directly into the C++ optical flow node.
 
-This experiment provides qualitative evidence that the migrated pipeline can process live DAVIS240C event data and generate optical flow visualization.
+The visualization supports:
 
-However, a detailed quantitative performance evaluation with live camera input has not yet been conducted.
+- Configurable target publication frequency.
+- Configurable output resolution.
+- Reusable image buffers.
+- Subscriber-aware processing.
+- Best-effort communication with queue depth one.
 
-### 4.7 DSEC Accumulation Window Evaluation
+The validated configuration uses 640 x 360 visualization
+images at approximately 30 FPS while retaining full-resolution
+optical flow computation.
 
-The original ROS1 implementation uses an event accumulation window of 100 ms for the DSEC dataset. However, experiments conducted on the `interlaken_00_b` sequence revealed that this configuration may lead to excessive event accumulation in high-density scenes.
+### 3.6 Performance monitoring
 
-Three accumulation windows were evaluated using the first 20 seconds of the same sequence at a resolution of 640 × 480 and a replay rate of 1.0. Each experiment processed 538,654,788 events, with no invalid event coordinates detected.
+A reusable `PerformanceMonitor` records processing counts,
+execution times, standard deviations and processing frequencies.
 
-| Accumulation window | 100 ms | 50 ms | 25 ms |
-|---|---:|---:|---:|
-| Theoretical output frequency | 10 Hz | 20 Hz | 40 Hz |
-| Measured edge image frequency | 9.265 Hz | 17.469 Hz | 33.012 Hz |
-| Measured distance surface frequency | 9.408 Hz | 17.514 Hz | 33.755 Hz |
-| Subscriber-measured optical flow frequency | 7.370 Hz | 12.015 Hz | 14.688 Hz |
-| Published optical flow frames | 199 | 399 | 799 |
+Statistics are reported at approximately five-second intervals.
 
-With the original 100 ms accumulation window, the high event density resulted in thick and overlapping object boundaries, particularly in vegetation and other highly textured regions. In some frames, more than 80% of the pixels in the binary edge image were activated. This excessive accumulation may reduce spatial discrimination in the distance surface and contribute to large aggregated color regions and dark areas in the optical flow visualization.
+The measured execution times are stage-local processing times.
+They do not include all communication, queueing or sensor
+acquisition delays.
 
-Reducing the accumulation window to 25 ms improved temporal resolution, visual continuity, and the distinguishability of object boundaries. Among the three tested configurations, the 25 ms window provided the smoothest visual results.
+For event accumulation, the reported processing time excludes
+the accumulation window and event decoding before image
+publication.
 
-Consequently, 25 ms was selected as the default accumulation window for DSEC replay in the ROS2 implementation. The original 100 ms configuration remains available through the launch parameter.
+For optical flow, the reported time includes callback processing
+and enabled visualization work.
 
-The reported topic frequencies represent subscriber-side measurements and should not be interpreted as direct measurements of GPU computational throughput. Furthermore, the visual improvements are qualitative; quantitative optical flow accuracy has not yet been evaluated against ground-truth data.
+## 4. Experimental Evaluation
 
-### 4.8 Complete DSEC Sequence Validation
+### 4.1 Checkerboard dataset
 
-The complete `interlaken_00_b` sequence was processed using the optimized HDF5 replay architecture without event rectification.
+The converted ROS2 bag was replayed at 1.0x speed with a
+resolution of 1280 x 720.
 
 | Metric | Result |
 |---|---:|
-| Image resolution | 640 × 480 |
-| Accumulation window | 25 ms |
-| Configured replay rate | 1.0× |
-| Processed events | 1,546,817,686 |
-| Invalid raw event coordinates | 0 |
-| Edge images generated | 3,231 |
-| Denoising and filling frames | 3,231 |
-| Distance surface frames | 3,231 |
-| Optical flow frames published | 3,231 |
-| Events in the final incomplete window | 278,709 |
+| Subscriber-measured optical flow frequency | 57.56 FPS |
+| Mean GPU processing time, five selected frames | 7.98 ms |
 
-The final incomplete accumulation window was not published, consistent with the original window-based processing behavior.
+The GPU timing is based on a small consecutive sample rather
+than the complete sequence.
 
-The matching frame counts indicate that no frame-count loss was observed between the processing stages during this experiment.
+### 4.2 DAVIS240C live validation
 
-The final three GPU optical flow computation measurements were:
+Live DAVIS240C events were processed successfully through
+the DAVIS event adapter and the ROS2 pipeline.
 
-| Frame | Computation time |
+The color-coded optical flow visualization distinguished
+upward and downward hand movements.
+
+This experiment provides qualitative functional validation.
+
+See the [project overview](../README.md) for demonstration images.
+
+### 4.3 DSEC accumulation window evaluation
+
+The first 20 seconds of `interlaken_00_b` were processed at
+640 x 480 using three accumulation windows.
+
+Each experiment processed 538,654,788 events with no invalid
+raw event coordinates.
+
+| Accumulation window | 100 ms | 50 ms | 25 ms |
+|---|---:|---:|---:|
+| Theoretical frequency (Hz) | 10 | 20 | 40 |
+| Edge image frequency (Hz) | 9.265 | 17.469 | 33.012 |
+| Distance surface frequency (Hz) | 9.408 | 17.514 | 33.755 |
+| Subscriber-measured flow frequency (Hz) | 7.370 | 12.015 | 14.688 |
+| Flow frames published | 199 | 399 | 799 |
+
+The 100 ms window produced thick and overlapping boundaries
+in high-density scenes.
+
+Reducing the window to 25 ms improved visual continuity
+and boundary discrimination. Consequently, 25 ms was selected
+as the default DSEC configuration.
+
+These visual observations do not establish quantitative
+optical flow accuracy.
+
+### 4.4 Complete DSEC sequence
+
+The complete `interlaken_00_b` sequence was processed without
+event rectification.
+
+| Metric | Result |
 |---|---:|
-| 3229 | 6.288 ms |
-| 3230 | 6.417 ms |
-| 3231 | 6.397 ms |
-| Mean of the three samples | 6.368 ms |
+| Resolution | 640 x 480 |
+| Accumulation window | 25 ms |
+| Configured replay rate | 1.0x |
+| Processed events | 1,546,817,686 |
+| Invalid raw coordinates | 0 |
+| Edge images | 3,231 |
+| Denoised and filled images | 3,231 |
+| Distance surfaces | 3,231 |
+| Optical flow frames | 3,231 |
+| Events in final incomplete window | 278,709 |
 
-These measurements represent a small sample rather than the average computational performance of the complete sequence.
+Matching frame counts indicate that no frame-count loss
+was observed between the processing stages in this experiment.
 
-The complete demonstration recording lasted approximately 83 seconds. This recording duration should not be interpreted as a precise measurement of end-to-end processing time.
+[Demonstration video](DSEC_25ms_ROS2_demo.mp4)
 
-[Download the DSEC optical flow demonstration video](DSEC_25ms_ROS2_demo.mp4).
+### 4.5 Optional event rectification
 
-### 4.9 Optional Event Rectification Validation
-
-The original HDF5-based event rectification mechanism was adapted to the ROS2 implementation.
-
-The rectification map is loaded once during initialization. Each event coordinate is mapped to its rectified position before edge image generation. Events mapped outside the image boundaries are excluded from the image without affecting the accumulation-window timing.
-
-Two five-second experiments were conducted using the same DSEC sequence and a 25 ms accumulation window.
+Two five-second DSEC experiments were conducted using a
+25 ms accumulation window.
 
 | Metric | Without rectification | With rectification |
 |---|---:|---:|
-| Published optical flow frames | 199 | 199 |
+| Optical flow frames | 199 | 199 |
 | Events rejected by rectification | 0 | 11,680,837 |
 | Final edge image nonzero pixels | 178,239 | 167,823 |
 | Final distance surface nonzero pixels | 128,961 | 139,377 |
-| Final GPU computation time | 6.471 ms | 6.322 ms |
 
-Both configurations successfully generated optical flow frames.
+Both configurations generated optical flow successfully.
 
-Rectification is disabled by default and can be enabled through the `calibration_file` launch parameter.
+Rectification is disabled by default and can be enabled
+through the `calibration_file` launch parameter.
 
-These experiments validate the functional integration of optional event rectification. Quantitative optical flow accuracy has not yet been evaluated against ground-truth data.
+### 4.6 EVK4 queue-depth evaluation
 
-### 4.10 Interpretation
+The EVK4 pipeline was evaluated with a 13 ms accumulation
+window and a processing resolution of 1280 x 720.
 
-The experimental results demonstrate that:
+| Configuration | Flow computation rate (FPS) |
+|---|---:|
+| Image queues: depth 1 | 61.6 |
+| Image queues: depth 2 | 71.4 |
+| Upstream depth 2, flow subscriber depth 3 | 74.2 |
+| Upstream depth 2, flow subscriber depth 4 | 74.7 |
 
-1. The migrated ROS2 packages can be compiled in a separate workspace.
-2. All four processing modules can run together.
-3. The pipeline can process converted event-camera data.
-4. The GPU optical flow module can publish 1280 × 720 frames.
-5. The complete system achieves an observed publication rate of approximately 57.56 FPS in the reported checkerboard replay test.
-6. The pipeline can also process live DAVIS240C events and produce color-coded optical flow visualization.
+Increasing queue depth improved the observed throughput
+under the tested live conditions.
 
-A controlled comparison with the original ROS1 implementation would require equivalent hardware, datasets, processing parameters, and measurement methods.
+The experiments used separate physical camera runs rather
+than identical recorded event input. The results therefore
+represent practical tuning observations, not a controlled
+single-variable benchmark.
 
-The current validation establishes functional operation of the migrated pipeline under the tested configurations. It does not demonstrate complete feature equivalence with every capability of the original ROS1 implementation.
+### 4.7 Visualization performance
 
-## 5. Repository Organization
+| Configuration | Flow computation rate (FPS) |
+|---|---:|
+| Queue-depth optimized, without visualization | 74.7 |
+| External Python visualization | 54.8 |
+| Integrated C++ visualization | 74.7 |
 
-The ROS2 migration is maintained in the dedicated Git branch:
+The integrated visualization reduces the need to transmit
+full-resolution floating-point optical flow images to a
+separate visualization process.
 
-`ros2`
+The C++ configuration also avoids raw message construction
+when no raw optical flow subscriber is connected.
 
-The original ROS1 implementation and documentation are preserved on the master branch. The ros2 branch contains the migrated ROS2 packages, documentation, and visualization tools.
+Because the input and publication conditions differ between
+runs, the results should not be interpreted as an isolated
+measurement of visualization overhead.
 
-The repository is organized as follows:
+### 4.8 Final EVK4 HD performance
 
-```text
-README.md
-LICENSE
-docs/
-├── ROS2_MIGRATION_REPORT.md
-└── DSEC_25ms_ROS2_demo.mp4
-ros2/
-├── README.md
-├── rt_of_event_msgs/
-│   └── msg/
-├── davis_event_adapter/
-│   └── src/
-├── rt_of_ros2/
-│   ├── config/
-│   ├── cuda/
-│   ├── include/
-│   │   └── rt_of_ros2/
-│   │       ├── event_accumulator.hpp
-│   │       └── rectification_h5.hpp
-│   ├── launch/
-│   ├── src/
-│   └── test/
-├── tools/
-│   └── visualize_optical_flow.py
-└── images/
-    ├── davis_flow_1.png
-    └── davis_flow_2.png
-```
+The final configuration was evaluated with continuous physical
+camera motion and integrated C++ visualization.
 
-The repository root `README.md` provides an overview of the ROS2 migration.
+The startup interval was excluded, leaving approximately
+55 seconds of stable measurements.
 
-The `ros2/README.md` file contains installation, compilation, checkerboard dataset replay, and live DAVIS240C demonstration instructions.
+| Metric | Result |
+|---|---:|
+| Processing resolution | 1280 x 720 |
+| Accumulation window | 13 ms |
+| Theoretical accumulation frequency | 76.92 Hz |
+| Average flow computation rate | 74.7 FPS |
+| Minimum five-second flow rate | 73.24 FPS |
+| Maximum five-second flow rate | 76.56 FPS |
+| Mean flow processing time | 11.3 ms |
+| Visualization resolution | 640 x 360 |
+| Visualization publication rate | 29.9 FPS |
+| Mean visualization processing time | 1.7 ms |
 
-The present report documents the migration process, technical challenges, and experimental validation.
+The original publication reports a high-resolution processing
+frequency of approximately 77 Hz with a 13 ms accumulation
+window.
 
-The external GPU library is built separately and is not included as a compiled binary in the repository.
+The migrated implementation achieves a comparable computation
+frequency under the reported experimental conditions.
 
-Large event datasets and generated build artifacts are also excluded.
+The comparison is not a controlled hardware-equivalent
+benchmark.
 
-## 6. Conclusion and Future Work
+The flow rate represents completed optical flow computations.
+No additional subscriber to the full-resolution raw flow
+topic was connected during the final test.
 
-The ROS1-to-ROS2 Jazzy migration has reached a functional validation milestone.
+The visualization rate represents image publications rather
+than measured screen refresh frequency.
 
-The migrated implementation preserves the four-stage optical flow processing architecture and successfully operates with GPU acceleration.
+- [EVK4 live demonstration](ROS2_Prophesee_EVK4HD.mp4)
+- [Raw performance log](benchmarks/EVK4_ROS2_13ms_performance.log)
 
-Independent compilation, complete pipeline startup, checkerboard dataset playback, optical flow publication, and live DAVIS240C visualization have been verified.
+## 5. Validation Summary and Limitations
 
-The reported checkerboard replay experiment achieved an observed optical flow publication frequency of approximately **57.56 FPS** at a resolution of 1280 × 720.
+| Capability | Validation |
+|---|---|
+| Independent ROS2 workspace build | Verified |
+| Checkerboard ROS2 bag replay | Verified |
+| DAVIS240C live processing | Verified |
+| DSEC HDF5 replay | Verified |
+| Optional event rectification | Verified |
+| EVK4 HD live processing | Verified |
+| Integrated C++ visualization | Verified |
+| Ground-truth optical flow accuracy | Not yet evaluated |
+| End-to-end latency | Not yet measured |
+| Complete ROS1 feature equivalence | Not established |
 
-The migration also supports native DSEC HDF5 replay, optimized event accumulation, and optional event rectification.
+The migration preserves the original processing architecture
+and supports real-time optical flow computation with multiple
+event-camera input sources.
 
-The complete `interlaken_00_b` sequence was successfully processed, generating 3,231 optical flow frames from approximately 1.55 billion events.
+The next research stages include polarity-aware processing,
+alternative optical flow computation methods and quantitative
+benchmark evaluation.
 
-The next development stage will focus on separating the core processing algorithms from ROS-specific interfaces to enable standalone execution.
+A separate standalone implementation is available on the
+[standalone branch](https://github.com/heudiasyc/rt_of_low_high_res_event_cameras/tree/standalone).
 
-Future work may include:
+## 6. Related Documentation
 
-- Further performance profiling and optimization.
-- Quantitative evaluation of the pipeline using live event-camera input.
-- More extensive comparisons with the original ROS1 implementation.
-- Validation of additional camera models and dataset formats.
-- Refactoring the processing algorithms into ROS-independent components.
-
-The final objective of the potential ROS-independent refactoring would be to separate the core algorithms from middleware-specific communication interfaces, while preserving the existing processing behavior.
-
-This future refactoring is not part of the currently validated ROS2 migration.
+- [Project overview](../README.md)
+- [Installation and usage](../ros2/README.md)
+- [Original ROS1 implementation](https://github.com/heudiasyc/rt_of_low_high_res_event_cameras/tree/master)

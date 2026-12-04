@@ -1,194 +1,183 @@
-# ROS2 Jazzy Migration
+# ROS2 Jazzy — Installation and Usage
 
-This directory contains the ROS2 Jazzy migration of the
-real-time optical flow pipeline for event cameras.
+## 1. Requirements
 
-The original ROS1 implementation and documentation are preserved on the master branch. This branch contains the ROS2 migration.
+Tested environment:
 
-## Environment
-
-The migration was developed and tested with:
-
-- Xubuntu 24.04
+- Ubuntu / Xubuntu 24.04
 - ROS2 Jazzy
 - NVIDIA Quadro RTX 5000
 - CUDA Toolkit 12.6
 - OpenCV
-- optical-flow-filter GPU library
+- External optical-flow-filter GPU library
 
-The CUDA architecture is currently set to 75 for the Quadro RTX 5000.
-Other NVIDIA GPUs may require changing CMAKE_CUDA_ARCHITECTURES.
+The default CUDA architecture is 75. Adjust
+`CMAKE_CUDA_ARCHITECTURES` for other NVIDIA GPUs if necessary.
 
-## ROS2 Packages
+### ROS2 dependencies
 
-- `rt_of_event_msgs`: Event and EventArray message definitions.
-- `davis_event_adapter`: Adapter for DAVIS event-camera messages.
-- `rt_of_ros2`: Main optical-flow processing pipeline.
+```bash
+sudo apt install \
+  ros-jazzy-cv-bridge \
+  ros-jazzy-rqt-image-view \
+  python3-opencv \
+  python3-numpy
+```
 
-## Pipeline
+For Prophesee EVK4 support:
 
-The pipeline consists of four processing stages:
+```bash
+sudo apt install \
+  ros-jazzy-metavision-driver \
+  ros-jazzy-event-camera-msgs \
+  ros-jazzy-event-camera-codecs
+```
 
-1. Events accumulation
-2. Denoising and filling
-3. Distance transform
-4. Optical flow computation
+For DSEC HDF5 replay:
 
-## External GPU Dependency
+```bash
+sudo apt install \
+  libhdf5-dev \
+  hdf5-tools \
+  hdf5-filter-plugin-blosc-serial
+```
 
-The GPU optical-flow node depends on the external
-`optical-flow-filter` library.
+DAVIS live operation additionally requires `libcaer_driver`.
 
-The library must be built separately.
+### External GPU library
 
-By default, CMake searches for it at:
+Build the `optical-flow-filter` library separately.
 
-    external/optical-flow-filter/
+Its location can be specified through:
 
-relative to the repository root.
+```bash
+-DFLOWFILTER_ROOT=/absolute/path/to/optical-flow-filter
+```
 
-Alternatively, specify its location with:
+## 2. Build
 
-    -DFLOWFILTER_ROOT=/absolute/path/to/optical-flow-filter
-
-## CUDA Environment
-
-Before building, configure CUDA 12.6:
+Configure CUDA:
 
 ```bash
 export CUDA_HOME=/usr/local/cuda-12.6
 export PATH="$CUDA_HOME/bin:$PATH"
 export LD_LIBRARY_PATH="$CUDA_HOME/lib64:${LD_LIBRARY_PATH:-}"
 export CUDACXX="$CUDA_HOME/bin/nvcc"
+
+source /opt/ros/jazzy/setup.bash
 ```
 
-Verify the CUDA compiler:
+From the repository root, create a ROS2 workspace:
 
 ```bash
-nvcc --version
+REPO="$(pwd)"
+
+mkdir -p ~/rt_of_jazzy_ws/src
+
+for pkg in rt_of_event_msgs davis_event_adapter rt_of_ros2; do
+  ln -s "$REPO/ros2/$pkg" ~/rt_of_jazzy_ws/src/
+done
 ```
-
-If CMake cannot locate CUDA, specify the compiler explicitly:
-
-```bash
--DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.6/bin/nvcc
--DCUDAToolkit_ROOT=/usr/local/cuda-12.6
-```
-
-## Optional HDF5 Dependency
-
-Native DSEC replay requires the HDF5 C++ library and the Blosc compression filter.
-
-On Ubuntu 24.04, install the required dependencies:
-
-```bash
-sudo apt install libhdf5-dev hdf5-tools hdf5-filter-plugin-blosc-serial
-```
-
-HDF5 support is enabled by default when the library is available.
-
-To explicitly enable or disable HDF5 support, use the corresponding CMake argument:
-
-```bash
--DENABLE_HDF5=ON
-```
-
-or:
-
-```bash
--DENABLE_HDF5=OFF
-```
-
-If HDF5 is unavailable or disabled, the HDF5 replay executables are excluded from the build. The other ROS2 processing modules remain available.
-
-## Build
-
-Create a separate ROS2 workspace:
-
-    mkdir -p ~/rt_of_jazzy_ws/src
-
-Copy or symlink the three packages from this directory into
-the workspace's src directory.
-
-Source ROS2 Jazzy:
-
-    source /opt/ros/jazzy/setup.bash
 
 Build the packages:
 
-    cd ~/rt_of_jazzy_ws
+```bash
+cd ~/rt_of_jazzy_ws
 
-    colcon build --symlink-install \
-  	--packages-select rt_of_event_msgs davis_event_adapter rt_of_ros2 \
-  	--cmake-args \
-  	-DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.6/bin/nvcc \
-  	-DCUDAToolkit_ROOT=/usr/local/cuda-12.6 \
-  	-DFLOWFILTER_ROOT=/absolute/path/to/optical-flow-filter
-Source the workspace:
+colcon build --symlink-install \
+  --packages-select rt_of_event_msgs davis_event_adapter rt_of_ros2 \
+  --cmake-args \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" \
+  -DCUDAToolkit_ROOT="$CUDA_HOME" \
+  -DFLOWFILTER_ROOT=/absolute/path/to/optical-flow-filter \
+  -DENABLE_HDF5=ON \
+  -DENABLE_EVK4=ON
+```
 
-    source install/setup.bash
+Replace `FLOWFILTER_ROOT` with the actual library location.
 
-## Launch
+Optional build features:
 
-The complete pipeline can be started with:
+| CMake option | Description |
+|---|---|
+| `ENABLE_HDF5` | Native DSEC HDF5 replay |
+| `ENABLE_EVK4` | Prophesee EVK4 event-packet support |
 
-    ros2 launch rt_of_ros2 full_pipeline.launch.py
+Set either option to `OFF` when the corresponding feature
+and dependencies are not required.
 
-The event input source must also be started separately
-according to the selected camera or dataset.
-
-## Offline Dataset Replay
-
-The pipeline was validated using the converted `checkerboard` event-camera dataset.
-
-The ROS2 bag is not included in this repository due to its size.
-
-### Run
-
-Source ROS2 Jazzy and the built workspace in each terminal:
+Source the environment in each new terminal:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
 source ~/rt_of_jazzy_ws/install/setup.bash
 ```
 
-**Terminal 1 — Start the optical flow pipeline**
+## 3. Prophesee EVK4 HD Live
+
+Connect the camera and ensure that the current user has USB
+device access.
+
+Start the complete pipeline:
 
 ```bash
-ros2 launch rt_of_ros2 full_pipeline.launch.py
+ros2 launch rt_of_ros2 evk4_live.launch.py \
+  accumulation_window_ms:=13 \
+  enable_visualization:=true \
+  visualization_fps:=30.0 \
+  visualization_scale:=0.5
 ```
 
-**Terminal 2 — Replay the dataset**
+In another terminal:
 
 ```bash
-ros2 bag play /path/to/checkerboard_ros2 --rate 1.0
+ros2 run rqt_image_view rqt_image_view
 ```
 
-Replace `/path/to/checkerboard_ros2` with the actual ROS2 bag directory.
+Select `/optical_flow_visualization`.
 
-**Terminal 3 — Monitor optical flow output (optional)**
+The integrated C++ visualization does not require the Python
+visualization script.
 
-```bash
-ros2 topic hz /optical_flow
-```
+### Launch parameters
 
-### Validation
+| Parameter | Default | Description |
+|---|---:|---|
+| `accumulation_window_ms` | 15 | Event accumulation window |
+| `input_topic` | `/event_camera/events` | Input event packets |
+| `enable_visualization` | false | Enable integrated visualization |
+| `visualization_fps` | 30.0 | Target visualization frequency |
+| `visualization_scale` | 0.5 | Visualization resolution scale |
 
-The pipeline was successfully tested with 1280 × 720 event data.
+The optical flow computation retains the original camera
+resolution regardless of the visualization scale.
 
-The last observed cumulative-window publication rate was approximately **57.56 FPS** at 1.0× dataset playback speed.
+### Output topics
 
-Detailed migration and performance results are available in [`docs/ROS2_MIGRATION_REPORT.md`](../docs/ROS2_MIGRATION_REPORT.md).
+| Topic | Encoding |
+|---|---|
+| `/edge_image` | mono8 |
+| `/denoised_filled_edge_image` | mono8 |
+| `/distance_surface_original` | mono8 |
+| `/optical_flow` | 32FC2 |
+| `/optical_flow_visualization` | bgr8 |
 
-## DSEC Dataset Replay
+Full-resolution optical flow messages are generated when a
+subscriber is connected. Visualization is also subscriber-aware.
 
-The ROS2 implementation supports native DSEC HDF5 event replay without requiring conversion to a ROS bag.
+The performance monitor reports processing rates and execution
+times for the pipeline stages.
 
-### Dataset Preparation
+- [EVK4 HD live demonstration](../docs/ROS2_Prophesee_EVK4HD.mp4)
+- [Experimental results](../docs/ROS2_MIGRATION_REPORT.md)
 
-Download the event data from the official [DSEC dataset website](https://dsec.ifi.uzh.ch/).
+## 4. DSEC Dataset Replay
 
-The expected file structure is:
+Download event data from the official
+[DSEC dataset website](https://dsec.ifi.uzh.ch/).
+
+Expected dataset structure:
 
 ```text
 interlaken_00_b/
@@ -198,31 +187,14 @@ interlaken_00_b/
         └── rectify_map.h5
 ```
 
-The `rectify_map.h5` file is only required when event rectification is enabled.
-
-### Run
-
-Build the ROS2 packages with HDF5 support enabled.
-
-Source ROS2 Jazzy and the built workspace:
-
-```bash
-source /opt/ros/jazzy/setup.bash
-source ~/rt_of_jazzy_ws/install/setup.bash
-```
-
-Start the optimized DSEC pipeline:
+Build with `ENABLE_HDF5=ON`, then run:
 
 ```bash
 ros2 launch rt_of_ros2 dsec_replay.launch.py \
   input_file:=/path/to/events.h5
 ```
 
-The default accumulation window is 25 ms, selected based on experimental evaluation. The original 100 ms configuration remains available through the launch parameters.
-
-### Optional Event Rectification
-
-To enable event-coordinate rectification:
+### Optional rectification
 
 ```bash
 ros2 launch rt_of_ros2 dsec_replay.launch.py \
@@ -230,120 +202,92 @@ ros2 launch rt_of_ros2 dsec_replay.launch.py \
   calibration_file:=/path/to/rectify_map.h5
 ```
 
-Rectification is disabled by default.
+### Replay parameters
 
-### Replay Parameters
+| Parameter | Default |
+|---|---|
+| `input_file` | Required |
+| `calibration_file` | Empty |
+| `accumulation_window_ms` | 25 |
+| `replay_rate` | 1.0 |
+| `max_duration_sec` | 0.0 (complete sequence) |
 
-| Parameter | Default | Description |
-|---|---|---|
-| `input_file` | Required | Path to the HDF5 event file |
-| `calibration_file` | Empty | Optional HDF5 rectification map |
-| `accumulation_window_ms` | 25 | Event accumulation window in milliseconds |
-| `replay_rate` | 1.0 | Target replay speed |
-| `max_duration_sec` | 0.0 | Replay duration limit; zero means the complete sequence |
+The optimized replay architecture reads and accumulates events
+directly from HDF5. The alternative EventArray-based architecture
+is available through `dsec_replay_eventarray.launch.py`.
 
-For example, to replay the first 20 seconds using the original 100 ms accumulation window:
+Use the visualization procedure in Section 7.
 
-```bash
-ros2 launch rt_of_ros2 dsec_replay.launch.py \
-  input_file:=/path/to/events.h5 \
-  accumulation_window_ms:=100 \
-  max_duration_sec:=20.0
-```
+[DSEC demonstration video](../docs/DSEC_25ms_ROS2_demo.mp4)
 
-### Visualization
+## 5. Checkerboard ROS2 Bag Replay
 
-In separate terminals, source ROS2 and the built workspace as described above.
+Start the pipeline:
 
-From the repository root, start the visualization script:
-
-```bash
-python3 ros2/tools/visualize_optical_flow.py
-```
-
-Start the image viewer:
-
-```bash
-ros2 run rqt_image_view rqt_image_view
-```
-
-Select `/optical_flow_visualization` before starting dataset replay.
-
-### Alternative Replay Architecture
-
-The `dsec_replay_eventarray.launch.py` launch file provides an alternative implementation based on ROS2 EventArray messages.
-
-The optimized `dsec_replay.launch.py` is recommended for high-density DSEC sequences, as it avoids the communication overhead of transmitting raw events between ROS2 nodes.
-
-### Validation
-
-The complete `interlaken_00_b` sequence was successfully processed at a resolution of 640 × 480, generating 3,231 optical flow frames from approximately 1.55 billion events.
-
-Optional event rectification was also successfully tested.
-
-- [DSEC demonstration video](../docs/DSEC_25ms_ROS2_demo.mp4)
-- [Detailed experimental results](../docs/ROS2_MIGRATION_REPORT.md)
-
-## Live DAVIS240C Demonstration
-
-The pipeline was tested with a DAVIS240C event camera. A hand was moved vertically in front of the camera to demonstrate color-coded optical flow visualization.
-
-**Additional dependencies:** `libcaer_driver`, `rqt_image_view`, `rclpy`, `cv_bridge`, OpenCV and NumPy. The `libcaer_driver` must be installed separately.
-
-### Run
-
-Source ROS2 Jazzy and the built workspace in each terminal:
-
-```bash
-source /opt/ros/jazzy/setup.bash
-source ~/rt_of_jazzy_ws/install/setup.bash
-```
-
-Then run the following commands in separate terminals:
-
-**1. DAVIS camera driver**
-```bash
-ros2 launch libcaer_driver driver_node.launch.py device_type:=davis
-```
-
-**2. Event adapter**
-```bash
-ros2 run davis_event_adapter davis_event_adapter_node
-```
-
-**3. Optical flow pipeline**
 ```bash
 ros2 launch rt_of_ros2 full_pipeline.launch.py
 ```
 
-**4. Color visualization** (from the repository root)
+In another terminal:
+
+```bash
+ros2 bag play /path/to/checkerboard_ros2 --rate 1.0
+```
+
+The converted ROS2 bag is not included in the repository.
+
+Use the visualization procedure in Section 7.
+
+## 6. DAVIS240C Live
+
+Run the following commands in separate terminals:
+
+```bash
+ros2 launch libcaer_driver driver_node.launch.py device_type:=davis
+```
+
+```bash
+ros2 run davis_event_adapter davis_event_adapter_node
+```
+
+```bash
+ros2 launch rt_of_ros2 full_pipeline.launch.py
+```
+
+Use the visualization procedure below.
+
+## 7. Python Visualization
+
+For checkerboard, DSEC and DAVIS input, start the visualization
+script from the repository root:
+
 ```bash
 python3 ros2/tools/visualize_optical_flow.py
 ```
 
-**5. Image viewer**
+In another terminal:
+
 ```bash
 ros2 run rqt_image_view rqt_image_view
 ```
 
-Select `/optical_flow_visualization` in the image viewer.
+Select `/optical_flow_visualization`.
 
-### Results
+Color represents optical flow direction, while brightness
+represents motion magnitude.
 
-The visualization uses color to represent optical flow direction and brightness to represent motion magnitude.
+For diagnostic purposes, the raw output frequency can be
+monitored with:
 
-| Upward hand movement | Downward hand movement |
-|:---:|:---:|
-| ![Upward motion](images/davis_flow_1.png) | ![Downward motion](images/davis_flow_2.png) |
-| Predominantly purple | Predominantly yellow |
+```bash
+ros2 topic hz /optical_flow
+```
 
-## Notes
+This additional subscriber may affect runtime performance.
 
-The original ROS1 implementation remains unchanged.
+## 8. Documentation
 
-Large rosbag datasets, build artifacts, and local experimental
-logs are not included in this repository.
-
-A future standalone implementation without ROS may be
-developed separately.
-
+- [Project overview](../README.md)
+- [Architecture and experimental results](../docs/ROS2_MIGRATION_REPORT.md)
+- [Standalone implementation](https://github.com/heudiasyc/rt_of_low_high_res_event_cameras/tree/standalone)
+- [Original ROS1 implementation](https://github.com/heudiasyc/rt_of_low_high_res_event_cameras/tree/master)
