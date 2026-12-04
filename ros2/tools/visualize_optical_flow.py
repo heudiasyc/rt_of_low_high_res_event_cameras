@@ -20,14 +20,14 @@ class OpticalFlowVisualizer(Node):
         self.publisher = self.create_publisher(
             Image,
             '/optical_flow_visualization',
-            10
+            1
         )
 
         self.subscription = self.create_subscription(
             Image,
             '/optical_flow',
             self.callback,
-            10
+            1
         )
 
         self.frame_count = 0
@@ -78,7 +78,7 @@ class OpticalFlowVisualizer(Node):
 
         # 亮度表示运动速度
         hsv[:, :, 2] = np.clip(
-            magnitude * 100,
+            magnitude * 300,
             0,
             255
         ).astype(np.uint8)

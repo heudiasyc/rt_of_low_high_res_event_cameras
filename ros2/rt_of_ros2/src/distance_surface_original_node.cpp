@@ -1,3 +1,4 @@
+#include "../include/rt_of_ros2/performance_monitor.hpp"
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <cv_bridge/cv_bridge.hpp>
@@ -142,17 +143,21 @@ public:
     if (mode_ != "linear" && mode_ != "linear-bound" &&
         mode_ != "logarithmic" && mode_ != "exponential")
       throw std::runtime_error("Invalid formulation");
-    auto qos = rclcpp::QoS(rclcpp::KeepLast(20)).reliable();
+    auto qos = rclcpp::QoS(rclcpp::KeepLast(2)).reliable();
     pub_ = create_publisher<sensor_msgs::msg::Image>("distance_surface_original", qos);
     sub_ = create_subscription<sensor_msgs::msg::Image>(
       "denoised_filled_edge_image", qos,
       [this](sensor_msgs::msg::Image::ConstSharedPtr msg) {
         try {
+          
+          auto begin = PerformanceMonitor::Clock::now();
           cv::Mat edges = cv_bridge::toCvCopy(msg, "mono8")->image;
           if (edges.empty()) return;
           ++received_;
           if (cv::countNonZero(edges) == 0) {
-            RCLCPP_WARN(get_logger(), "Input frame %zu has no edges; skipping (compatible behavior)", received_);
+            ++skipped_;
+            perf_.report(
+                get_logger(), "DIST", received_, skipped_);
             return;
           }
           cv::Mat result;
@@ -166,6 +171,15 @@ public:
           pub_->publish(
             *cv_bridge::CvImage(
               msg->header, "mono8", result).toImageMsg());
+
+          
+          perf_.record(
+              std::chrono::duration<double, std::milli>(
+                  PerformanceMonitor::Clock::now() - begin
+              ).count());
+
+          perf_.report(
+              get_logger(), "DIST", received_, skipped_);
 
           if (processing_mode_ == "cpu") {
             cv::Mat reference = opencv_reference(edges, mode_);
@@ -202,7 +216,11 @@ public:
 private:
   std::string mode_;
   std::string processing_mode_;
+  
   size_t received_ = 0;
+  uint64_t skipped_ = 0;
+  PerformanceMonitor perf_;
+
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_;
 };

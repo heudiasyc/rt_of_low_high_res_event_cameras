@@ -1,3 +1,4 @@
+#include "../include/rt_of_ros2/performance_monitor.hpp"
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <cv_bridge/cv_bridge.hpp>
@@ -38,15 +39,26 @@ public:
     mode_ = declare_parameter<std::string>("processing_mode", "cpu");
     if (mode_ != "cpu" && mode_ != "gpu")
       throw std::runtime_error("processing_mode must be cpu or gpu");
-    auto qos = rclcpp::QoS(rclcpp::KeepLast(20)).reliable();
+    auto qos = rclcpp::QoS(rclcpp::KeepLast(2)).reliable();
     pub_ = create_publisher<sensor_msgs::msg::Image>("denoised_filled_edge_image", qos);
     sub_ = create_subscription<sensor_msgs::msg::Image>("edge_image", qos,
       [this](sensor_msgs::msg::Image::ConstSharedPtr msg) {
         try {
+          
+          ++received_;
+          auto begin = PerformanceMonitor::Clock::now();
           cv::Mat edges = cv_bridge::toCvCopy(msg, "mono8")->image;
           if (edges.empty()) return;
           cv::Mat result = (mode_ == "gpu") ? denoising_filling_gpu(edges, nd_, nf_) : denoising_filling_cpu(edges, nd_, nf_);
           pub_->publish(*cv_bridge::CvImage(msg->header, "mono8", result).toImageMsg());
+          
+          perf_.record(
+              std::chrono::duration<double, std::milli>(
+                  PerformanceMonitor::Clock::now() - begin
+              ).count());
+
+          perf_.report(get_logger(), "DENOISE", received_);
+
           RCLCPP_INFO(get_logger(), "Frame %zu: edge_nonzero=%d filtered_nonzero=%d",
                       ++count_, cv::countNonZero(edges), cv::countNonZero(result));
         } catch (const std::exception& e) {
@@ -58,7 +70,11 @@ public:
 private:
   std::string mode_;
   int nd_, nf_;
+  
   size_t count_ = 0;
+  uint64_t received_ = 0;
+  PerformanceMonitor perf_;
+
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_;
 };

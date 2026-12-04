@@ -197,4 +197,48 @@ else()
   message(STATUS "HDF5 replay support: DISABLED")
 endif()
 
+
+# Optional EVK4 / Metavision event adapter.
+option(ENABLE_EVK4 "Enable EVK4 event adapter" ON)
+
+if(ENABLE_EVK4)
+  find_package(event_camera_msgs REQUIRED)
+  find_package(event_camera_codecs REQUIRED)
+
+  add_executable(
+    evk4_edges_node
+    src/evk4_edges_node.cpp
+  )
+
+  ament_target_dependencies(
+    evk4_edges_node
+    rclcpp
+    sensor_msgs
+    cv_bridge
+    event_camera_msgs
+    event_camera_codecs
+  )
+
+  target_include_directories(
+    evk4_edges_node PRIVATE
+    ${OpenCV_INCLUDE_DIRS}
+  )
+
+  target_link_libraries(
+    evk4_edges_node
+    ${OpenCV_LIBS}
+  )
+
+  target_compile_options(
+    evk4_edges_node PRIVATE -O3
+  )
+
+  install(
+    TARGETS evk4_edges_node
+    DESTINATION lib/${PROJECT_NAME}
+  )
+
+  message(STATUS "EVK4 support: ENABLED")
+endif()
+
 ament_package()
