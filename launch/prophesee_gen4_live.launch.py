@@ -1,9 +1,7 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
-from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from launch_ros.substitutions import FindPackageShare
 from launch_ros.parameter_descriptions import ParameterValue
 
 
@@ -70,7 +68,7 @@ def generate_launch_description():
         # 1. Events accumulation
         Node(
             package='rt_of_ros2',
-            executable='evk4_edges_node',
+            executable='edges_node_live',
             output='screen', arguments=['--ros-args', '--log-level', 'warn'],
             parameters=[{
                 'input_topic': input_topic,
@@ -94,7 +92,7 @@ def generate_launch_description():
         # 3. Distance transform
         Node(
             package='rt_of_ros2',
-            executable='distance_surface_original_node',
+            executable='distance_surface_node',
             output='screen', arguments=['--ros-args', '--log-level', 'warn'],
             parameters=[{
                 'distance_processing_mode': 'gpu',
@@ -105,7 +103,7 @@ def generate_launch_description():
         # 4. Optical flow
         Node(
             package='rt_of_ros2',
-            executable='optical_flow_gpu_node',
+            executable='optical_flow_node',
             output='screen', arguments=['--ros-args', '--log-level', 'warn'],
             remappings=[
                 ('/distance_surface',

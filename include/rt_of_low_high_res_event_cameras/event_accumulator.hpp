@@ -10,12 +10,13 @@ namespace rt_of_ros2
 class EventAccumulator
 {
 public:
-  EventAccumulator(int width, int height, uint64_t window_us)
+  EventAccumulator(int width, int height, uint64_t window_ticks, bool reset_on_regression = false)
     : width_(width),
       height_(height),
-      window_us_(window_us)
+      window_ticks_(window_ticks),
+      reset_on_regression_(reset_on_regression)
   {
-    if (width <= 0 || height <= 0 || window_us == 0)
+    if (width <= 0 || height <= 0 || window_ticks == 0)
       throw std::runtime_error("Invalid accumulator parameters");
 
     image_ = cv::Mat::zeros(height, width, CV_8UC1);
@@ -23,9 +24,15 @@ public:
 
   bool add(int x, int y, uint64_t t)
   {
+    if (started_ && t < first_t_ && reset_on_regression_)
+      reset();
+
     if (!started_) {
       first_t_ = t;
       started_ = true;
+
+      if (reset_on_regression_)
+        image_.setTo(0);
     }
 
     if (t < first_t_)
@@ -36,7 +43,7 @@ public:
 
     ++events_;
 
-    return t - first_t_ >= window_us_;
+    return t - first_t_ >= window_ticks_;
   }
 
   const cv::Mat& image() const
@@ -58,10 +65,11 @@ public:
 
 private:
   int width_, height_;
-  uint64_t window_us_;
+  uint64_t window_ticks_;
   uint64_t first_t_ = 0;
   uint64_t events_ = 0;
   bool started_ = false;
+  bool reset_on_regression_ = false;
 
   cv::Mat image_;
 };

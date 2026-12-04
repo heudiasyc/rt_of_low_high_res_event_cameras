@@ -10,7 +10,7 @@
   <depend>sensor_msgs</depend>
   <depend>cv_bridge</depend>
   <depend>libopencv-dev</depend>
-  <depend>rt_of_event_msgs</depend>
+  <depend>libhdf5-dev</depend>
   <depend>std_msgs</depend>
   <depend>event_camera_msgs</depend>
   <depend>event_camera_codecs</depend>

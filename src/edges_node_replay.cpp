@@ -1,8 +1,9 @@
+#include <std_msgs/msg/header.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <cv_bridge/cv_bridge.hpp>
-#include "rt_of_ros2/event_accumulator.hpp"
-#include "rt_of_ros2/rectification_h5.hpp"
+#include "rt_of_low_high_res_event_cameras/event_accumulator.hpp"
+#include "rt_of_low_high_res_event_cameras/rectification_h5.hpp"
 #include <H5Cpp.h>
 
 #include <algorithm>

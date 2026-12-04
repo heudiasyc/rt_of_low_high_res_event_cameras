@@ -1,4 +1,7 @@
-#include "../include/rt_of_ros2/performance_monitor.hpp"
+#include <std_msgs/msg/header.hpp>
+#include "rt_of_low_high_res_event_cameras/event_accumulator.hpp"
+#include <memory>
+#include "rt_of_low_high_res_event_cameras/performance_monitor.hpp"
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <event_camera_msgs/msg/event_packet.hpp>
@@ -38,14 +41,12 @@ public:
             [this](
                 event_camera_msgs::msg::EventPacket::ConstSharedPtr msg)
             {
-                if (edges_.empty() ||
-                    edges_.cols != int(msg->width) ||
-                    edges_.rows != int(msg->height))
+                if (!accumulator_ ||
+                    accumulator_->image().cols != int(msg->width) ||
+                    accumulator_->image().rows != int(msg->height))
                 {
-                    edges_ = cv::Mat::zeros(
-                        msg->height, msg->width, CV_8UC1);
-
-                    active_ = false;
+                    accumulator_ = std::make_unique<rt_of_ros2::EventAccumulator>(
+                        msg->width, msg->height, window_ns_, true);
 
                     RCLCPP_INFO(
                         get_logger(),
@@ -91,28 +92,16 @@ public:
     {
         
         ++events_;
-        if (!active_ || t < start_)
-        {
-            start_ = t;
-            active_ = true;
-            edges_.setTo(0);
-        }
-
-        if (x < edges_.cols && y < edges_.rows)
-            edges_.ptr<uint8_t>(y)[x] = 255;
-
-        if (t - start_ >= window_ns_)
+        if (accumulator_->add(x, y, t))
         {
             
             auto begin = PerformanceMonitor::Clock::now();
             auto msg = cv_bridge::CvImage(
-                header_, "mono8", edges_).toImageMsg();
+                header_, "mono8", accumulator_->image()).toImageMsg();
 
             pub_->publish(*msg);
 
-            edges_.setTo(0);
-            
-            active_ = false;
+            accumulator_->reset();
 
             perf_.record(
                 std::chrono::duration<double, std::milli>(
@@ -139,12 +128,11 @@ public:
     void rawData(const char*, size_t) override {}
 
 private:
-    cv::Mat edges_;
+    std::unique_ptr<rt_of_ros2::EventAccumulator> accumulator_;
     std_msgs::msg::Header header_;
 
-    uint64_t start_ = 0;
     uint64_t window_ns_ = 15000000;
-    bool active_ = false;
+
     
     size_t frames_ = 0;
     uint64_t packets_ = 0;

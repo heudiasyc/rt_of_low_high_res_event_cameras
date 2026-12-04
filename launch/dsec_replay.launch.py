@@ -32,7 +32,7 @@ def generate_launch_description():
         # 1. HDF5 replay and event accumulation
         Node(
             package="rt_of_ros2",
-            executable="events_h5_edges_node",
+            executable="edges_node_replay",
             output="screen",
             parameters=[{
                 "input_file": LaunchConfiguration("input_file"),
@@ -70,7 +70,7 @@ def generate_launch_description():
         # 3. Distance transform
         Node(
             package="rt_of_ros2",
-            executable="distance_surface_original_node",
+            executable="distance_surface_node",
             output="screen",
             parameters=[{
                 "distance_processing_mode": "gpu",
@@ -81,7 +81,7 @@ def generate_launch_description():
         # 4. Optical flow computation
         Node(
             package="rt_of_ros2",
-            executable="optical_flow_gpu_node",
+            executable="optical_flow_node",
             output="screen",
             parameters=[{
 

@@ -4,7 +4,7 @@
  * CUDA-capable GPU.
  */
 
-#include "original/defines.hpp"
+#include "rt_of_low_high_res_event_cameras/defines.hpp"
 #include <opencv2/core.hpp>
 #include <cuda_runtime.h>
 #include <cstdint>
