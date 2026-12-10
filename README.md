@@ -20,6 +20,8 @@ If you use this code in your research, please cite the original article:
 
 ## Overview
 
+See [LICENSE](LICENSE) for distribution terms.
+
 The ROS2 implementation retains the original four-stage processing pipeline based on the inverse exponential distance surface. It supports live event acquisition from a Prophesee EVK4 camera and offline replay of DSEC event data in HDF5 format.
 
 The migration includes ROS2 message interfaces and QoS configuration, a shared event accumulation module, GPU processing, integrated optical flow visualization and runtime performance monitoring.
@@ -57,7 +59,7 @@ cd ~/rt_of_ws/src
 git clone -b ros2 https://github.com/heudiasyc/rt_of_low_high_res_event_cameras.git
 
 cd ~/rt_of_ws
-colcon build --symlink-install --cmake-args \
+colcon build --packages-select rt_of_ros2 --cmake-args \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_ARCHITECTURES=75 \
   -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" \
@@ -99,6 +101,7 @@ Download an event recording from the [DSEC dataset](https://dsec.ifi.uzh.ch/). E
 ```bash
 ros2 launch rt_of_ros2 dsec_replay.launch.py \
   input_file:=/path/to/events.h5 \
+  accumulation_window_ms:=13 \
   enable_visualization:=true
 ```
 
@@ -163,3 +166,14 @@ The original modular processing architecture is retained. The main implementatio
 For details of the original algorithm and common module design, refer to the [original documentation](https://github.com/heudiasyc/rt_of_low_high_res_event_cameras/tree/master#readme).
 
 The code is distributed under the original [CeCILL 2.1 license](LICENSE).
+
+## Source layout and troubleshooting
+
+`src/` contains the accumulation, denoising/filling, distance and GPU flow
+nodes; `include/` holds shared timestamp and image utilities; `launch/`
+configures the two input routes. On another terminal, with the same
+overlay sourced, use `ros2 topic list` to check the running graph.
+In headless replay use `enable_visualization:=false`; subscribe to
+`/optical_flow` to receive the 32FC2 image. For compressed HDF5 data,
+check that `HDF5_PLUGIN_PATH` includes the installed filter directory.
+Verify CUDA visibility and `FLOWFILTER_ROOT` if the GPU node fails.
