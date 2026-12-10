@@ -1,76 +1,10 @@
-# Real-Time Optical Flow for Event Cameras — ROS2 Jazzy
+# Real-Time Optical Flow for Vehicular Perception with Low- and High-Resolution Event Cameras — Standalone
 
-This branch contains a ROS2 Jazzy migration of the original project **Real-Time Optical Flow for Vehicular Perception with Low- and High-Resolution Event Cameras**.
+![Original processing pipeline](https://vbrebion.github.io/resources/publication_teasers_github/rtef.svg)
 
-![Original optical flow pipeline](https://vbrebion.github.io/resources/publication_teasers_github/rtef.svg)
+This branch provides a standalone implementation of the method developed by Vincent Brebion, Julien Moreau and Franck Davoine at Heudiasyc. For the original ROS1 implementation and algorithm description, see the [master branch](https://github.com/heudiasyc/rt_of_low_high_res_event_cameras/tree/master).
 
-The original implementation was developed by **Vincent Brebion, Julien Moreau, and Franck Davoine**. It computes optical flow from event-camera data using an optimized pipeline based on an *inverse exponential distance surface*.
-
-The original ROS1 implementation is available on the [`master` branch](https://github.com/heudiasyc/rt_of_low_high_res_event_cameras/tree/master).
-
-## ROS2 Migration
-
-The implementation has been adapted to **ROS2 Jazzy** on **Ubuntu 24.04**, with GPU acceleration using CUDA.
-
-The migrated pipeline follows four processing stages:
-
-1. **Events Accumulation** — converts asynchronous events into an edge image.
-2. **Denoising & Filling** — processes the accumulated edge image.
-3. **Distance Transform** — computes the distance surface.
-4. **Optical Flow Computation** — estimates optical flow using GPU acceleration.
-
-The ROS2 implementation is organized into three packages:
-
-- `rt_of_event_msgs` — custom event message definitions.
-- `davis_event_adapter` — adapter for DAVIS event-camera messages.
-- `rt_of_ros2` — main optical flow processing pipeline.
-
-The ROS2 packages are located in the [`ros2/` directory](ros2/).
-
-## Validation
-
-The migrated pipeline has been tested using:
-
-- **Checkerboard dataset replay:** ROS2 bag playback at 1.0× speed, with 1280 × 720 event data.
-- **DAVIS240C live camera:** real-time event processing and color-coded optical flow visualization.
-- **DSEC dataset:** native HDF5 event replay at 640 × 480, with optional event rectification.
-
-During the checkerboard replay test, the observed optical flow publication rate was approximately **57.6 FPS**.
-
-### DAVIS240C Optical Flow Visualization
-
-The following screenshots show the optical flow generated when a hand moves vertically in front of the DAVIS240C camera.
-
-| Upward movement | Downward movement |
-|:---:|:---:|
-| ![Upward hand movement](ros2/images/davis_flow_1.png) | ![Downward hand movement](ros2/images/davis_flow_2.png) |
-| Predominantly purple | Predominantly yellow |
-
-The visualization uses color to represent optical flow direction and brightness to represent motion magnitude.
-
-### DSEC Optical Flow Demonstration
-
-The ROS2 implementation supports native HDF5 replay of the DSEC dataset, with optimized event accumulation and optional event rectification.
-
-The complete `interlaken_00_b` sequence was successfully processed:
-
-- Resolution: 640 × 480
-- Accumulation window: 25 ms
-- Configured replay rate: 1.0×
-- Processed events: 1,546,817,686
-- Published optical flow frames: 3,231
-
-[Download the DSEC demonstration video (MP4, 32.3 MB)](docs/DSEC_25ms_ROS2_demo.mp4)
-
-## Documentation
-
-- **[ROS2 Installation and Usage Guide](ros2/README.md)** — dependencies, compilation, checkerboard and DSEC replay, and live DAVIS240C demonstration.
-- **[ROS2 Migration Report](docs/ROS2_MIGRATION_REPORT.md)** — architecture, migration process, technical challenges, and experimental results.
-- **[Color Optical Flow Visualization Script](ros2/tools/visualize_optical_flow.py)** — ROS2 visualization utility.
-
-## Original Publication
-
-If you use the original algorithm or code in your work, please cite:
+If you use this code in your research, please cite the original article:
 
 ```bibtex
 @article{Brebion2022RealTimeOF,
@@ -84,12 +18,70 @@ If you use the original algorithm or code in your work, please cite:
 }
 ```
 
-The original repository also provides information about the [High-Speed High-Definition Event-Based Indoor Dataset](https://datasets.hds.utc.fr/share/er2aA4R0QMJzMyO).
+## Overview
 
-## Notes
+The original four stages convert events to binary edges, filter edges,
+construct the inverse exponential distance surface and compute optical
+flow with FlowFilter GPU. In-process workers exchange frames through
+bounded queues. The display and offline file writer consume the output.
 
-This branch focuses on the ROS2 migration and its validated functionality. The original ROS1 implementation is preserved on the `master` branch.
+## Build
 
-Additional functionality available in the original ROS1 implementation should not be assumed to have been migrated unless explicitly documented.
+The tested host is Ubuntu 24.04 with CUDA 12.6 and an NVIDIA GPU. Install a
+C++17 compiler, CMake, OpenCV development libraries (core, imgproc, highgui,
+video), HDF5 C++ development libraries and CUDA Toolkit. For EVK4, also
+install OpenEB/Metavision SDK with the stream and camera plugin components.
+ROS packages and ROS setup are not required by the source or CMake.
+Build [Optical-flow-filter](https://github.com/jadarve/optical-flow-filter)
+separately. Set the following variables to the corresponding install/build
+locations on your machine, and choose the CUDA architecture for your GPU.
 
-The original project license is preserved in [`LICENSE`](LICENSE).
+```bash
+export FLOWFILTER_ROOT=/path/to/optical-flow-filter
+export SDK_PREFIX=/path/to/metavision-sdk-prefix
+
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DFLOWFILTER_ROOT="$FLOWFILTER_ROOT" \
+  -DCMAKE_PREFIX_PATH="$SDK_PREFIX" -DCMAKE_CUDA_ARCHITECTURES=75
+cmake --build build -j4
+ctest --test-dir build --output-on-failure
+```
+
+Set `-DENABLE_METAVISION=OFF` for HDF5-only builds, or
+`-DENABLE_HDF5=OFF` for camera-only builds. GPU tests require a visible
+CUDA device. `FLOWFILTER_ROOT` should contain the headers under
+`include/` and the GPU shared library under `build/lib/`.
+
+## Run
+
+Connect a supported EVK4 camera and allow your user to access it:
+
+```bash
+./build/rt_of_live 13
+```
+
+Use a [DSEC](https://dsec.ifi.uzh.ch/) `events.h5` recording for offline
+replay. Set dimensions to the source sensor; the example uses the DSEC
+640 × 480 format.
+
+```bash
+./build/rt_of_standalone /path/to/events.h5 13 --width=640 --height=480
+./build/rt_of_standalone /path/to/events.h5 13 --width=640 --height=480 --headless --duration=2
+```
+
+Both programs open a color flow window by default. Press Q or Escape to
+exit. Use `--headless` to process without a display and `--help` for all
+options. Replay also accepts `--flow-dir` pointing to an existing directory
+for timestamped Middlebury flow files.
+
+## Layout and troubleshooting
+
+- `src/` contains the SDK camera adapter, HDF5 replay, stage workers and pipeline.
+- `include/` contains the frame, queue, accumulator and FlowFilter interfaces.
+- `cuda/` implements edge filtering and distance-surface construction.
+- `tests/` includes the queue, flow and stream regression.
+
+If the live input fails, check USB device permissions and installed camera
+plugins. If a compressed HDF5 file fails to open, install its filter
+and point `HDF5_PLUGIN_PATH` at the plugin directory. Check `nvidia-smi`
+and FlowFilter linkage if GPU initialization fails. See [LICENSE](LICENSE).
